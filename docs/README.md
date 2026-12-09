@@ -32,7 +32,7 @@ RivaPlan v2.2.0 is an experimental, open-source **QGIS Processing plugin** for r
 ## System requirements and limitations
 
 - **Declared QGIS minimum:** 3.28, per plugin metadata. This is a declared requirement, **not evidence that every algorithm has been tested against QGIS 3.28**.
-- **Verified test environment:** RivaPlan v2.2.0 passed all 23 defined regression checks in Windows QGIS 3.40.13-Bratislava on 9 December 2026 (no failures or skips). Earlier-release Ubuntu CI results do not establish v2.2.0 compatibility; updated CI verification is pending.
+- **Verified test environment:** RivaPlan v2.2.0 passed all 23 defined regression checks in Windows QGIS 3.40.13-Bratislava on 9 December 2026 (no failures or skips). All 22 portable regression checks passed on Ubuntu 24.04 using QGIS 3.34.4-Prizren and Python 3.12.3 (GitHub Actions, commit `cf6983f`). The two suites have different scopes; neither establishes exhaustive coverage or universal compatibility.
 - **CRS:** metric analyses require a projected working CRS with metre units.
 - **Centerline model:** two distinct, continuous banklines bounding one corridor; does not individually resolve multiple branches in entire river networks.
 - **Capacity:** no universal maximum vertex count or complete network-size benchmark has been established. Runtime depends on reach complexity and vertex density.

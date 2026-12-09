@@ -28,7 +28,8 @@ Notable RivaPlan changes are recorded by version. Version numbers follow the `MA
 - **23/23 defined regression checks passed** on Windows using QGIS 3.40.13-Bratislava on 9 December 2026 (0 failures, 0 skipped). All seven algorithms were tested through the installed plugin provider.
 - Four historical natural-channel centerline checks passed. Connectivity-aware terminal selection adjusted the end node for three Ghaghara Sentinel-2 reference configurations.
 - All six manuscript migration datasets reproduced the recorded QC and reconstruction baseline counts (2,367 sampled chainages; 2,331 valid measurements).
-- These checks do not establish feature-by-feature equivalence, exhaustive code coverage or independent positional accuracy. The v2.2.0 Ubuntu CI result and minimum-version compatibility remain unverified.
+- Expanded the portable regression suite from 16 to 22 checks; **22/22 passed** on Ubuntu 24.04 using QGIS 3.34.4-Prizren and Python 3.12.3 (GitHub Actions, commit `cf6983f`).
+- These checks do not establish feature-by-feature equivalence, exhaustive code coverage or independent positional accuracy. Compatibility with the declared minimum QGIS version of 3.28 remains unverified.
 
 **Scope:** v2.2.0 updates centerline generation and the two migration tools. The other four Processing algorithms are retained. RivaPlan remains experimental and represents a single channel corridor rather than individual branching flow threads.
 

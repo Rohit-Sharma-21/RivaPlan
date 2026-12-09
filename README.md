@@ -13,7 +13,7 @@
   <a href="https://github.com/Rohit-Sharma-21/RivaPlan/issues">Report an issue</a>
 </p>
 
-> **Development status:** Experimental. Version **2.2.0** introduces connectivity-aware centerline extraction and automated migration quality control and reconstruction. All 23 defined Windows regression checks passed on 9 December 2026. The version available in the QGIS Plugin Repository may differ from the latest GitHub source. Consult the [official plugin listing](https://plugins.qgis.org/plugins/Planform_Morphology/) for the currently approved version.
+> **Development status:** Experimental. Version **2.2.0** introduces connectivity-aware centerline extraction and automated migration quality control and reconstruction. All 23 defined Windows regression checks passed on 9 December 2026; all 22 portable Ubuntu CI regression checks also passed. The version available in the QGIS Plugin Repository may differ from the latest GitHub source. Consult the [official plugin listing](https://plugins.qgis.org/plugins/Planform_Morphology/) for the currently approved version.
 
 ## About RivaPlan
 
@@ -69,10 +69,10 @@ Do **not** copy the entire Git repository (including `.git`, `docs` and `tests`)
 
 - **QGIS:** metadata declares a minimum version of **3.28**; this is a declared requirement, **not a verified compatibility guarantee**.
 - **Processing framework:** enabled in QGIS; uses QGIS Processing and PyQGIS.
-- **Operating system:** v2.2.0 tested on Windows; v2.1.1 also passed automated tests in an Ubuntu GitHub Actions environment. Ubuntu verification of v2.2.0 is not yet established. macOS and a full cross-version compatibility matrix have not been independently validated.
+- **Operating system:** v2.2.0 tested on Windows and Ubuntu 24.04 (GitHub Actions). macOS and a full cross-version compatibility matrix have not been independently validated.
 - **Coordinate systems:** use a suitable **projected working CRS with metre units** for distance-based measurements. The centerline algorithm rejects geographic and non-metre working CRSs.
 
-The v2.2.0 Windows regression tests were conducted using **QGIS 3.40.13-Bratislava**. The previously recorded Windows environment used Python 3.12.12, GDAL 3.12.0 and GEOS 3.13.1; these dependency versions should be reconfirmed for the final release. These are test-environment versions, not minimum dependencies. No additional third-party Python packages are required by the plugin source beyond the QGIS environment and Python standard library.
+The v2.2.0 Windows regression tests were conducted using **QGIS 3.40.13-Bratislava**. The Ubuntu CI environment used **QGIS 3.34.4-Prizren and Python 3.12.3**. The previously recorded Windows environment used Python 3.12.12, GDAL 3.12.0 and GEOS 3.13.1; these dependency versions should be reconfirmed for the final release. These are test-environment versions, not minimum dependencies. No additional third-party Python packages are required by the plugin source beyond the QGIS environment and Python standard library.
 
 ## Quick start: from banklines to a centerline and width measurements
 
@@ -166,7 +166,20 @@ On 9 December 2026, **RivaPlan v2.2.0 passed all 23 defined regression checks** 
 
 The historical centerline checks included Reach 07 and three Ghaghara Sentinel-2 operator-reference configurations. Connectivity-aware terminal selection adjusted the end node in the three operator-reference cases. The migration tests reproduced dataset-wise baseline counts for all six Ghaghara and Rapti migration datasets (2,367 sampled chainages and 2,331 valid measurements). These checks verify the recorded counts, not feature-by-feature numerical equivalence or independent displacement accuracy.
 
-The preceding v2.1.1 release passed 16 standalone Windows regression checks and an Ubuntu GitHub Actions run. See [`tests/`](tests/) and [the workflow](.github/workflows/tests.yml) for repository-based tests. The current Windows verification also included local manuscript-specific datasets; it should not be interpreted as a completed v2.2.0 GitHub Actions run. Exhaustive code coverage, maximum supported dataset size and universal QGIS version compatibility are not claimed.
+### Portable automated regression tests (Ubuntu)
+
+**22/22 portable regression checks passed** on Ubuntu 24.04 using QGIS 3.34.4-Prizren and Python 3.12.3 ([GitHub Actions](https://github.com/Rohit-Sharma-21/RivaPlan/actions), commit `cf6983f`).
+
+| Test suite | Passed |
+|---|---:|
+| `run_smoke_tests.py` | 5/5 |
+| `run_additional_tests.py` | 4/4 |
+| `run_generation_qc_tests.py` | 3/3 |
+| `run_remaining_qc_tests.py` | 4/4 |
+| `run_v220_tests.py` | 6/6 |
+| **Total** | **22/22** |
+
+The portable suite uses synthetic geometries and includes six new v2.2.0 checks. It is distinct from the 23-check Windows suite, which also uses local manuscript-specific datasets. See [`tests/`](tests/) and [the workflow](.github/workflows/tests.yml) for repository-based tests. The preceding v2.1.1 release passed 16 standalone Windows regression checks and an Ubuntu GitHub Actions run. Exhaustive code coverage, maximum supported dataset size and universal QGIS version compatibility are not claimed.
 
 For bugs, enhancement requests or reproducibility questions, please [open a GitHub issue](https://github.com/Rohit-Sharma-21/RivaPlan/issues) and include the QGIS version, CRS, algorithm settings, processing log and a small reproducible input dataset when possible.
 

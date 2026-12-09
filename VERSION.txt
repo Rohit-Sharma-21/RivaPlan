@@ -8,6 +8,7 @@ Software name: RivaPlan
 QGIS plugin package identifier: Planform_Morphology
 Programming language: Python / PyQGIS
 Windows development and test environment: QGIS 3.40.13-Bratislava
+Ubuntu CI test environment: Ubuntu 24.04; QGIS 3.34.4-Prizren; Python 3.12.3
 Minimum QGIS version declared in metadata: 3.28 (not verified as a compatible minimum)
 
 Included Processing tools (7):
@@ -36,6 +37,7 @@ Verification of v2.2.0:
 - All seven Processing algorithms were tested through the installed QGIS plugin.
 - Connectivity-aware centerline generation was successfully evaluated using four historical natural-channel configurations.
 - Migration quality-control and reconstruction statistics reproduced the recorded experimental baseline counts across all six Ghaghara and Rapti migration datasets.
+- All 22 portable regression checks passed on Ubuntu 24.04 using QGIS 3.34.4-Prizren and Python 3.12.3 (GitHub Actions, commit cf6983f). The portable suite is distinct from the 23-check Windows suite and uses synthetic geometries.
 - These checks establish functionality and reproducibility under the tested conditions. Exhaustive code coverage, independent positional accuracy and universal QGIS version compatibility are not claimed.
 
 Repository: https://github.com/Rohit-Sharma-21/RivaPlan
