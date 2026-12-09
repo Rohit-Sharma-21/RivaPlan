@@ -1,4 +1,4 @@
-"""RivaPlan v2.1 smoke/regression tests.
+"""RivaPlan v2.2.0 smoke/regression tests.
 
 Run from the QGIS Python Console, with the installed RivaPlan plugin enabled:
 exec(open(r'F:\\...\\RivaPlan\\tests\\run_smoke_tests.py', encoding='utf-8').read())
@@ -38,6 +38,8 @@ def line_layer(name, coordinates):
 def run_result(algorithm, params, tag):
     output = os.path.join(folder, tag + '.gpkg')
     params = dict(params, OUTPUT=output)
+    if algorithm in (ids[3], ids[4]):
+        params["PROCESSED"] = os.path.join(folder, tag + "_processed.gpkg")
     processing.run(algorithm, params)
     layer = QgsVectorLayer(output, tag, 'ogr')
     assert layer.isValid(), '%s produced no valid result' % algorithm
@@ -46,7 +48,7 @@ def run_result(algorithm, params, tag):
 
 
 def measured(layer, chainage=500):
-    candidates = [f for f in layer.getFeatures() if f['Shift'] is not None]
+    candidates = [f for f in layer.getFeatures() if f['Shift'] is not None and str(f['Shift']) != 'NULL']
     assert candidates, 'No valid displacement measurements'
     return min(candidates, key=lambda f: abs(f['Chainage'] - chainage))
 
@@ -73,6 +75,10 @@ ids = ['rivaplan:make_centerline', 'rivaplan:rivaplan_reverse_line_direction',
 def test_registration():
     for algorithm in ids:
         assert QgsApplication.processingRegistry().algorithmById(algorithm), 'Not registered: ' + algorithm
+    reg = QgsApplication.processingRegistry()
+    assert reg.algorithmById(ids[0]).parameterDefinition('MAX_TERMINAL_SNAP') is not None
+    for alg in (ids[3], ids[4]):
+        assert reg.algorithmById(alg).parameterDefinition('PROCESSED') is not None
 
 
 def test_reverse():
@@ -93,7 +99,7 @@ def test_width():
     right = line_layer('right_width', [(0, -20), (1000, -20)])
     out = run_result(ids[2], {'LEFTBANK': left, 'RIGHTBANK': right,
               'CENTERLINE': center, 'CHAINAGE_INTERVAL': 100}, 'width')
-    vals = [float(f['Width']) for f in out.getFeatures() if f['Width'] is not None]
+    vals = [float(f['Width']) for f in out.getFeatures() if f['Width'] is not None and str(f['Width']) != 'NULL']
     assert vals, 'Width output empty'
     assert all(abs(w - 40) <= 0.001 for w in vals), vals[:10]
 
@@ -105,7 +111,7 @@ def test_centerline_sign():
     out = run_result(ids[3], {'OLDCL': old, 'NEWCL': new, 'INTERVAL': 100}, 'centerline_sign')
     f = measured(out)
     assert abs(float(f['Shift']) - 5) <= 0.001
-    assert f['Direction'] == 'Left' and float(f['SignedShift']) < 0, dict(f.attributes())
+    assert f['Direction'] == 'Left' and float(f['SignedShift']) < 0, f.attributes()
 
 
 def test_bank_signs():
@@ -143,6 +149,6 @@ passed = sum(status == 'PASS' for _, status, _ in results)
 print('\nRESULT: %s/%s tests passed' % (passed, len(results)))
 print('Outputs retained at:', folder)
 if passed != len(results):
-    print('Please share the FAILED lines and traceback before releasing v2.1.0.')
+    print('Please share the FAILED lines and traceback before releasing v2.2.0.')
 else:
     print('Initial regression checks passed; other algorithms still require further tests.')

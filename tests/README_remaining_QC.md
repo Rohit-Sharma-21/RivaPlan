@@ -1,7 +1,7 @@
-# RivaPlan v2.1 – remaining migration QC regression tests
+# RivaPlan v2.2.0 migration QC regression tests
 
-Run `run_remaining_qc_tests.py` from the QGIS Python Console after enabling the v2.1 plugin. It creates synthetic geometries and writes results in a temporary directory.
+`run_remaining_qc_tests.py` preserves four synthetic checks of raw migration measurements: centerline `SHIFT_SPIKE` and `IRREGULAR_PROGRESSION`, and bankline `SHIFT_SPIKE` and `IRREGULAR_PROGRESSION_OLD`. It explicitly creates both raw and processed outputs, but these four checks assess the raw diagnostic flags and `REVIEW` status only.
 
-Tests cover centerline SHIFT_SPIKE and IRREGULAR_PROGRESSION, plus bankline SHIFT_SPIKE and IRREGULAR_PROGRESSION_OLD. They verify that affected measurements are retained as REVIEW.
+The six additional checks in `run_v220_tests.py` assess the updated terminal-selection settings, intersecting-bank rejection, raw/processed output consistency, window reconstruction and missing intersections. Final contextual `WARNING` is distinct from unresolved `REVIEW`.
 
-The script is syntax-checked but has not been runtime-tested in QGIS. A successful result should be `RESULT: 4/4 tests passed`. If a test fails, share its complete traceback and do not count it as passed.
+Run either batch in the QGIS Python Console with v2.2.0 enabled, or run all batches via `run_standalone.py`. See [test overview](README.md). Runtime verification of this revised portable suite is required before claiming it passes.

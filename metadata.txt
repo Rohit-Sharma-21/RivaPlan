@@ -1,8 +1,8 @@
 [general]
 name=RivaPlan
 description=RivaPlan automates river planform morphology analysis in QGIS.
-about=RivaPlan is an experimental QGIS Processing plugin with seven tools: bank lines to centerline, reverse line direction, river width, bankline shifting, centerline shifting, line sinuosity, and local curvature. It provides configurable processing parameters, geometry validation, migration quality-control flags, and reach-scale river corridor analysis. Version 2.1.1 adds an adjustable bank-exclusion buffer distance and further centerline-generation diagnostics.
-version=2.1.1
+about=RivaPlan is an experimental QGIS Processing plugin with seven tools: bank lines to centerline, reverse line direction, river width, bankline shifting, centerline shifting, line sinuosity, and local curvature. It provides configurable processing parameters, geometry validation, migration quality-control flags, and reach-scale river corridor analysis. Version 2.2.0 introduces connectivity-aware terminal-node selection for centerline generation and two-stage migration reconstruction with separate raw and QC-processed outputs.
+version=2.2.0
 qgisMinimumVersion=3.28
 author=Rohit Sharma
 email=r_sharma@ce.iitr.ac.in
@@ -15,3 +15,5 @@ icon=logo.png
 category=Vector
 experimental=True
 hasProcessingProvider=yes
+
+changelog=2.2.0: Connectivity-aware terminal-node selection; local perpendicular and proportional reconstruction for centerline and bankline migration; separate raw and processed outputs with final QC classifications.

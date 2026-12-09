@@ -2,6 +2,36 @@
 
 Notable RivaPlan changes are recorded by version. Version numbers follow the `MAJOR.MINOR.PATCH` convention. RivaPlan remains an experimental QGIS Processing plugin.
 
+## [2.2.0] - Pending publication
+
+### Centerline connectivity
+
+- Added connectivity-aware terminal-node selection: distinct nodes near the end-cap midpoints must belong to the same connected Voronoi graph component. The selection minimizes combined snapping distance among eligible pairs, subject to local search and visibility constraints.
+- Added automatic or user-defined maximum terminal snapping distance (0 = automatic), with processing diagnostics for connected components and terminal adjustments.
+- Retained adjustable bankline densification (default 5 m) and bank-exclusion buffer distance (default 0.50 m). Disconnected graph components are not artificially bridged.
+
+### Migration quality control and reconstruction
+
+- Added separate raw perpendicular and processed displacement outputs for both centerline and bankline shifting. Raw measurements, including missing or ambiguous records with NULL displacement, remain available for inspection.
+- Added transect-intersection checks and conditional two-stage reconstruction: local perpendicular reconstruction followed, where appropriate, by proportional reconstruction between reliable anchors.
+- Added final processed QC classifications (`PASS`, `WARNING`, `REVIEW`) and reconstruction-method attributes (`ORIGINAL`, `WINDOW`, `PROPORTIONAL`). Retained adjustable sharp-bend, shift-spike and longitudinal progression thresholds.
+- Retained downstream-relative displacement conventions and inward/outward bank adjustment. Proportional vectors represent geometric correspondence, not necessarily perpendicular displacement or physical migration trajectories.
+
+### Sample data and documentation
+
+- Reorganized the historical Ghaghara and Rapti inputs under `sample_data/input/Historical_Riverbanklines/` and retained the nine synthetic channel configurations under `Synthetic_Channels/`.
+- Added `Extended_Natural_Riverbanklines/` for ten additional natural reaches and `Multiple_Operators/` for repeated bankline delineations by three operators using Landsat 9 and Sentinel-2 imagery.
+- Updated software version metadata and the main README to describe the new functionality, dataset organization and verification scope.
+
+### Verification
+
+- **23/23 defined regression checks passed** on Windows using QGIS 3.40.13-Bratislava on 9 December 2026 (0 failures, 0 skipped). All seven algorithms were tested through the installed plugin provider.
+- Four historical natural-channel centerline checks passed. Connectivity-aware terminal selection adjusted the end node for three Ghaghara Sentinel-2 reference configurations.
+- All six manuscript migration datasets reproduced the recorded QC and reconstruction baseline counts (2,367 sampled chainages; 2,331 valid measurements).
+- These checks do not establish feature-by-feature equivalence, exhaustive code coverage or independent positional accuracy. The v2.2.0 Ubuntu CI result and minimum-version compatibility remain unverified.
+
+**Scope:** v2.2.0 updates centerline generation and the two migration tools. The other four Processing algorithms are retained. RivaPlan remains experimental and represents a single channel corridor rather than individual branching flow threads.
+
 ## [2.1.1] - 2026-11-12
 
 ### Focused centerline-generation update

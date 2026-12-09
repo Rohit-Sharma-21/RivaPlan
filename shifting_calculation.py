@@ -2,8 +2,8 @@
 """RivaPlan | Bankline Shifting, advanced controls and longitudinal QC.
 
 Run as a QGIS Processing Script. All metric computations are planar in the
-selected projected/metre CRS. QC is diagnostic; valid measured shifts are
-never removed due to a sharp bend or a local spike.
+selected projected/metre CRS. Raw measurements are preserved; an additional output contains 
+window and proportional reconstructions at fixed reference chainages.
 """
 
 import math
@@ -18,7 +18,7 @@ from qgis.core import (
     QgsProcessingException, QgsProcessingParameterCrs,
     QgsProcessingParameterDefinition, QgsProcessingParameterEnum, QgsProcessingParameterFeatureSink,
     QgsProcessingParameterNumber, QgsProcessingParameterVectorLayer,
-    QgsUnitTypes, QgsWkbTypes,
+    QgsUnitTypes, QgsWkbTypes, QgsSpatialIndex,
 )
 
 
@@ -36,6 +36,7 @@ class banklineshifting(QgsProcessingAlgorithm):
     BANK_LOWER = 'BANK_LOWER'
     BANK_UPPER = 'BANK_UPPER'
     OUTPUT = 'OUTPUT'
+    PROCESSED = 'PROCESSED'
 
     def tr(self, value):
         return QCoreApplication.translate('Processing', value)
@@ -79,26 +80,29 @@ class banklineshifting(QgsProcessingAlgorithm):
 </ul>
 <h4>Intersection selection and quality checks</h4>
 <ul>
-<li>All historical and recent crossings along each perpendicular transect are examined. The nearest crossing to the originating chainage point <b>along that transect</b> is selected independently for each bankline; QC never changes the selected crossings.</li>
+<li>All historical and recent crossings along each perpendicular transect are examined. The nearest crossing to the originating chainage point <b>along that transect</b> is selected independently for each bankline; Raw QC never changes the selected crossings.</li>
 <li>Multiple crossings are normal and are counted for diagnosis. If two distinct crossings are equally near within numerical tolerance, the result is INVALID_PAIR with NULL shift.</li>
-<li>SHARP_BEND, SHIFT_SPIKE and IRREGULAR_PROGRESSION are <b>review flags only</b>. They never alter displacement measurements.</li>
+<li>SHARP_BEND, SHIFT_SPIKE and IRREGULAR_PROGRESSION are <b>diagnostic review flags</b>. They do not modify the raw displacement measurements but may trigger reconstruction in the processed output.
 <li>IRREGULAR_PROGRESSION compares the progression of intersections <b>along actual old and new bankline geometry</b>, not their straight-line distance. The tool attempts to orient bankline routes consistently with the reference centerline.</li>
 <li>When a bankline cannot be assembled into one continuous line, longitudinal QC is unavailable for that bankline and IRREGULAR_PROGRESSION_UNAVAILABLE is recorded in QC_Flags; shifting can still be calculated.</li>
 <li>A missing old or new crossing returns NO_INTERSECTION and a NULL shift, preserving the complete search transect for visual inspection.</li>
 </ul>
-<h4>Output attributes and interpretation</h4>
+<h4>Outputs and quality control</h4>
+<p>Two line layers use the same attribute schema. The raw layer preserves original perpendicular measurements, including missing or invalid pairs with NULL displacement. The processed layer retains measurable records at their original chainages. Window correction uses a direction chord spanning half the chainage interval on either side. Remaining bounded REVIEW blocks may be reconstructed proportionally between reliable anchors. Proportional lines are straight correspondence vectors, not necessarily perpendicular or aligned with the reference sampling point.</p>
 <ul>
-<li><b>Chainage:</b> Reference centerline distance (m).</li>
-<li><b>Shift / SignedShift:</b> Absolute displacement and signed lateral displacement (m). Negative indicates downstream-left and positive indicates downstream-right movement from the old to the new bankline, relative to an upstream-to-downstream centerline.</li>
-<li><b>BankChange:</b> Signed bank adjustment (m): negative is outward (away from the channel interior), positive is inward (toward the channel interior). This is determined using the selected left/right bank, not simply by comparing unsigned distances to the centerline.</li>
-<li><b>BankStatus:</b> OUTWARD, INWARD or NO_CHANGE. These geometric labels do not independently establish erosion or deposition.</li>
-<li><b>Direction:</b> Downstream-left, downstream-right (displayed Left/Right), or No Shift. Verify the reference centerline flows from upstream to downstream before analysis.</li>
-<li><b>QC_Status:</b> VALID, REVIEW, NO_INTERSECTION or INVALID_PAIR; <b>QC_Flags</b> lists individual review reasons.</li>
-<li><b>SearchLen:</b> Total full-transect search length (m); <b>N_Old</b> and <b>N_New</b> count all candidate intersections.</li>
-<li><b>BendDeg / NeighMed:</b> Maximum local direction change (degrees) and local median shift (m).</li>
-<li><b>OldStep / NewStep:</b> Along-bankline progression (m) from the preceding sampled chainage where available.</li>
+<li><b>Chainage:</b> Fixed reference centerline distance (m).</li>
+<li><b>QC_Status:</b> Raw PASS means no initial review trigger; raw REVIEW identifies candidates for inspection or reconstruction. NO_INTERSECTION and INVALID_PAIR indicate missing or ambiguous measurements. Processed PASS means no detected final issue; WARNING means an unusual characteristic without a detected hard geometric conflict; REVIEW means a geometric concern remains. PASS does not establish independent measurement accuracy.</li>
+<li><b>QC_Flags:</b> Reasons for the QC status at the relevant stage. Multiple reasons are separated by semicolons.</li>
+<li><b>Method:</b> ORIGINAL, WINDOW or PROPORTIONAL. All raw measurements use ORIGINAL.</li>
+<li><b>Shift:</b> Absolute displacement (m); straight-line length for proportional reconstruction.</li>
+<li><b>Direction:</b> Left or Right looking downstream, or No Shift. Ensure the reference centerline is oriented upstream to downstream. Along denotes a nonzero displacement with negligible lateral component.</li>
+<li><b>SignedShift:</b> Negative for downstream-left and positive for downstream-right. For oblique reconstructions the sign describes direction, not the perpendicular component. Along displacements have zero signed lateral direction.</li>
+<li><b>BankChange:</b> Negative outward, positive inward, based on the selected bank. For the left bank it equals SignedShift; for the right bank it is its negative.</li>
+<li><b>BankStatus:</b> OUTWARD, INWARD, NO_CHANGE or ALONG (negligible lateral component). These geometric labels do not independently demonstrate erosion or deposition.</li>
 </ul>
-<p><b>Important:</b> Verify that the reference centerline is oriented upstream to downstream, and that the Old/New bankline inputs correspond to the selected bank and dates. A QC flag does not establish that a geomorphic change is erroneous. Inspect flagged transects and banklines before scientific interpretation.</p>""")
+<p>Compare raw and processed layers by Chainage. Inspect remaining REVIEW records and interpret WARNING records in their geomorphic context. Intermediate diagnostics remain internal and summary counts are reported in the processing log. GeoPackage is recommended to preserve field names and flag text.</p>
+<p><a href="https://github.com/Rohit-Sharma-21/RivaPlan">RivaPlan documentation</a></p>
+""")
 
     def _add_advanced(self, parameter):
         parameter.setFlags(parameter.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
@@ -152,6 +156,10 @@ class banklineshifting(QgsProcessingAlgorithm):
             minValue=0.001))
         self.addParameter(QgsProcessingParameterFeatureSink(
             self.OUTPUT, self.tr('Bankline Shifting (Displacement Lines)'),
+            type=QgsProcessing.TypeVectorLine,
+            createByDefault=True, supportsAppend=False))
+        self.addParameter(QgsProcessingParameterFeatureSink(
+            self.PROCESSED, self.tr('Bankline Shifting (QC Processed)'),
             type=QgsProcessing.TypeVectorLine,
             createByDefault=True, supportsAppend=False))
 
@@ -541,28 +549,35 @@ class banklineshifting(QgsProcessingAlgorithm):
                 row['qc'] = 'REVIEW'
             else:
                 row['qc'] = 'VALID'
+        raw_geoms = {}
+        for i, row in enumerate(rows):
+            if row['shift'] is not None:
+                p = row['origin']
+                a = QgsPointXY(p.x()+row['old_offset']*row['ux'],
+                               p.y()+row['old_offset']*row['uy'])
+                b = QgsPointXY(p.x()+row['new_offset']*row['ux'],
+                               p.y()+row['new_offset']*row['uy'])
+                raw_geoms[i] = QgsGeometry.fromPolylineXY([a,b])
+        raw_cross = self._crossing_partners(raw_geoms, feedback)
+        for i, row in enumerate(rows):
+            row['raw_cross_n'] = len(raw_cross.get(i, ()))
+            if row['raw_cross_n']:
+                row['flags'].append('TRANSECT_CROSSING')
+                row['qc'] = 'REVIEW'
+        self._report_crossings('Raw QC', raw_cross, feedback)
         qc_time = time.perf_counter() - tick
 
         tick = time.perf_counter()
         fields = QgsFields()
-        for name, field_type in (
-            ('Chainage', QVariant.Double),
-            ('Shift', QVariant.Double),
-            ('Direction', QVariant.String),
-            ('SignedShift', QVariant.Double),
-            ('BankChange', QVariant.Double),
-            ('BankStatus', QVariant.String),
-            ('QC_Status', QVariant.String),
-            ('QC_Flags', QVariant.String),
-            ('SearchLen', QVariant.Int),
-            ('N_Old', QVariant.Int),
-            ('N_New', QVariant.Int),
-            ('BendDeg', QVariant.Double),
-            ('NeighMed', QVariant.Double),
-            ('OldStep', QVariant.Double),
-            ('NewStep', QVariant.Double),
-        ):
-            fields.append(QgsField(name, field_type))
+        fields.append(QgsField('Chainage', QVariant.Double))
+        fields.append(QgsField('QC_Status', QVariant.String, len=32))
+        fields.append(QgsField('QC_Flags', QVariant.String, len=512))
+        fields.append(QgsField('Method', QVariant.String, len=32))
+        fields.append(QgsField('Shift', QVariant.Double))
+        fields.append(QgsField('Direction', QVariant.String, len=32))
+        fields.append(QgsField('SignedShift', QVariant.Double))
+        fields.append(QgsField('BankChange', QVariant.Double))
+        fields.append(QgsField('BankStatus', QVariant.String, len=32))
         sink, destination = self.parameterAsSink(
             parameters, self.OUTPUT, context, fields, QgsWkbTypes.LineString, working)
         if sink is None:
@@ -584,17 +599,14 @@ class banklineshifting(QgsProcessingAlgorithm):
                 feature.setGeometry(QgsGeometry.fromPolylineXY([oldp, newp]))
             feature.setAttributes([
                 round(row['chainage'], 3),
+                'PASS' if row['qc'] == 'VALID' else row['qc'],
+                ';'.join(row['flags']),
+                'ORIGINAL',
                 None if row['shift'] is None else round(row['shift'], 3),
                 row['direction'],
                 None if row['signed'] is None else round(row['signed'], 3),
                 None if row['bank_change'] is None else round(row['bank_change'], 3),
                 row['bank_status'],
-                row['qc'], ';'.join(row['flags']),
-                int(round(2 * half_search)), row['n_old'], row['n_new'],
-                None if row['bend'] is None else round(row['bend'], 3),
-                None if row['median'] is None else round(row['median'], 3),
-                None if row['old_step'] is None else round(row['old_step'], 3),
-                None if row['new_step'] is None else round(row['new_step'], 3),
             ])
             if not sink.addFeature(feature, QgsFeatureSink.FastInsert):
                 raise QgsProcessingException('Failed writing output feature.')
@@ -634,7 +646,7 @@ class banklineshifting(QgsProcessingAlgorithm):
         feedback.pushInfo('Intersection processing: {:.3f} s'.format(intersection_time))
         feedback.pushInfo('QC assessment: {:.3f} s'.format(qc_time))
         feedback.pushInfo('Output writing: {:.3f} s'.format(output_time))
-        feedback.pushInfo('Total: {:.3f} s'.format(time.perf_counter() - start))
+        feedback.pushInfo('Raw processing total: {:.3f} s'.format(time.perf_counter() - start))
         feedback.pushInfo('Bankline shifting completed.')
         try:
             details = context.layerToLoadOnCompletionDetails(destination)
@@ -642,7 +654,285 @@ class banklineshifting(QgsProcessingAlgorithm):
                             else 'Right Bank Shifting')
         except (KeyError, AttributeError):
             pass
-        return {self.OUTPUT: destination}
+        processed = self._reconstruct(rows, raw_geoms, center, old_banks,
+            new_banks, old_route, new_route, interval, half_search, bank_select,
+            progress_low, progress_high, spike_factor, bend_threshold, working,
+            fields, parameters, context, feedback)
+        feedback.pushInfo('Total including reconstruction: {:.3f} s'.format(time.perf_counter()-start))
+        return {self.OUTPUT: destination, self.PROCESSED: processed}
+
+
+    @staticmethod
+    def _crossing_partners(geoms, feedback):
+        """Check all displacement segments, not full search transects."""
+        index = QgsSpatialIndex()
+        partners = {i: set() for i in geoms}
+        for i, g in geoms.items():
+            if feedback.isCanceled():
+                raise QgsProcessingException('QC cancelled.')
+            if g.length() <= 1e-8:
+                continue
+            f = QgsFeature(i)
+            f.setGeometry(g)
+            index.addFeature(f)
+        for i, g in geoms.items():
+            if feedback.isCanceled():
+                raise QgsProcessingException('QC cancelled.')
+            if g.length() <= 1e-8:
+                continue
+            for j in index.intersects(g.boundingBox()):
+                if j > i and g.intersects(geoms[j]):
+                    partners[i].add(j)
+                    partners[j].add(i)
+        return partners
+
+    @staticmethod
+    def _report_crossings(label, partners, feedback):
+        feedback.pushInfo('{}: {} conflicting transects; {} intersecting pairs'.format(
+            label, sum(bool(x) for x in partners.values()),
+            sum(map(len, partners.values())) // 2))
+
+    def _reconstruct(self, rows, raw_geoms, center, old_banks, new_banks,
+                     old_route, new_route, interval, search, bank_select,
+                     lo, hi, spike, bend_threshold, crs, raw_fields,
+                     parameters, context, feedback):
+        """One fixed-window pass, fresh QC, one proportional pass."""
+        started = time.perf_counter()
+        tol = 0.02
+        ids = sorted(raw_geoms)
+        routes = {'old': old_route, 'new': new_route}
+        banks = {'old': old_banks, 'new': new_banks}
+        merged = {k: QgsGeometry.unaryUnion(v) for k,v in banks.items()}
+        method = {i: 'ORIGINAL' for i in ids}
+        win, prop, wr, pr, meta = {}, {}, {}, {}, {}
+
+        def cancel():
+            if feedback.isCanceled():
+                raise QgsProcessingException('QC reconstruction cancelled.')
+
+        def point(g, s):
+            z = g.interpolate(s)
+            if z.isEmpty():
+                raise QgsProcessingException('Interpolation failed.')
+            return QgsPointXY(z.asPoint())
+
+        def pg(p):
+            return QgsGeometry.fromPointXY(p)
+
+        def adjacent(a,b):
+            return (a in raw_geoms and b in raw_geoms and b == a+1 and
+                    0 < rows[b]['chainage']-rows[a]['chainage'] <= interval+tol)
+
+        def window(i):
+            s = rows[i]['chainage']
+            a = point(center, max(0., s-interval/2.))
+            b = point(center, min(center.length(), s+interval/2.))
+            dx, dy = b.x()-a.x(), b.y()-a.y()
+            norm = math.hypot(dx,dy)
+            return (-dy/norm, dx/norm) if norm > 1e-8 else None
+
+        normals = {i: window(i) for i in ids}
+
+        def make(i,a,b,om,nm,normal,n_old=None,n_new=None):
+            ux,uy = normal
+            p = rows[i]['origin']
+            dx,dy = b.x()-a.x(), b.y()-a.y()
+            dist = math.hypot(dx,dy)
+            left = dx*ux+dy*uy
+            # Original convention: downstream-left negative, right positive.
+            # Near-zero lateral component has no meaningful lateral direction.
+            eps = 1e-8
+            direction = ('No Shift' if dist<=eps else 'Along' if abs(left)<=eps
+                         else 'Left' if left>0 else 'Right')
+            signed = 0. if abs(left)<=eps else math.copysign(dist,-left)
+            bank_change = signed if bank_select == 0 else -signed
+            bank_status = ('NO_CHANGE' if dist<=eps else 'ALONG' if abs(left)<=eps
+                           else 'OUTWARD' if bank_change<0 else 'INWARD')
+            # Tangent corresponding to the left-pointing unit normal.
+            wu,wv = normals[i] or normal
+            normal_sign = -(dx*wu+dy*wv)
+            long_shift = dx*wv-dy*wu
+            angle = 0. if dist<=eps else math.degrees(math.atan2(abs(long_shift),abs(normal_sign)))
+            return dict(geometry=QgsGeometry.fromPolylineXY([a,b]), old_point=a,
+                        new_point=b, old_measure=om, new_measure=nm, shift=dist,
+                        signed=signed, direction=direction, bank_change=bank_change,
+                        bank_status=bank_status, normal=normal_sign, longitudinal=long_shift,
+                        angle=angle, n_old=n_old,n_new=n_new,
+                        old_offset=(a.x()-p.x())*ux+(a.y()-p.y())*uy,
+                        new_offset=(b.x()-p.x())*ux+(b.y()-p.y())*uy)
+
+        raw = {}
+        for i in ids:
+            r=rows[i]; a,b=raw_geoms[i].asPolyline()
+            v=make(i,QgsPointXY(a),QgsPointXY(b),r['old_measure'],r['new_measure'],
+                   (r['ux'],r['uy']),r['n_old'],r['n_new'])
+            # Preserve the exact original scalar definitions for retained rows.
+            for k in ('shift','signed','direction','bank_change','bank_status'):
+                v[k]=r[k]
+            raw[i]=v
+        active={i:dict(v) for i,v in raw.items()}
+
+        def geometric(i,v):
+            hard=[]; warn=[]; p=rows[i]['origin']
+            g=v['geometry']
+            for label in ('old','new'):
+                q=v[label+'_point']; pos=v[label+'_measure']; route=routes[label]
+                if merged[label].distance(pg(q))>tol:
+                    hard.append('ENDPOINT_MISMATCH_'+label.upper())
+                if route is None:
+                    warn.append('PROGRESSION_UNAVAILABLE_'+label.upper())
+                elif pos is None or not math.isfinite(pos) or not 0<=pos<=route.length():
+                    hard.append('INVALID_CHAINAGE_'+label.upper())
+                if p.distance(q)>search+tol:
+                    hard.append('BEYOND_SEARCH_'+label.upper())
+                if g.length()>1e-8:
+                    h=g.intersection(merged[label])
+                    if not h.isEmpty():
+                        if h.type()!=QgsWkbTypes.PointGeometry:
+                            hard.append('EXTRA_BANK_INTERSECTION_'+label.upper())
+                        else:
+                            pts=h.asMultiPoint() if h.isMultipart() else [h.asPoint()]
+                            if any(QgsPointXY(x).distance(q)>tol for x in pts):
+                                hard.append('EXTRA_BANK_INTERSECTION_'+label.upper())
+            if v['old_offset']*v['new_offset'] < -1e-9:
+                warn.append('CROSSES_REFERENCE')
+            if v['angle']>45.:
+                warn.append('OBLIQUE')
+            if normals[i] is None:
+                warn.append('DEGENERATE_WINDOW')
+            return hard,warn
+
+        def assess(values,label):
+            cross=self._crossing_partners({i:v['geometry'] for i,v in values.items()},feedback)
+            self._report_crossings(label,cross,feedback)
+            status,flags,steps,hardmap,medians={},{},{},{},{}
+            for i,v in values.items():
+                cancel()
+                hard,warn=geometric(i,v); st={'old':None,'new':None}
+                if rows[i]['bend'] is not None and rows[i]['bend']>bend_threshold:
+                    warn.append('SHARP_BEND')
+                for a,b in ((i-1,i),(i,i+1)):
+                    if not adjacent(a,b): continue
+                    ref=rows[b]['chainage']-rows[a]['chainage']
+                    for k in ('old','new'):
+                        x,y=values[a][k+'_measure'],values[b][k+'_measure']
+                        if x is None or y is None: continue
+                        ds=y-x
+                        if b==i: st[k]=ds
+                        if ds<=0: hard.append('NONMONOTONIC_'+k.upper())
+                        elif not lo*ref<=ds<=hi*ref: warn.append('IRREGULAR_PROGRESSION_'+k.upper())
+                neigh=[values[j]['shift'] for j in range(max(0,i-5),min(len(rows),i+6))
+                       if j!=i and j in values]
+                med=statistics.median(neigh) if len(neigh)>=3 else None
+                if med is not None and v['shift']>spike*med and v['shift']-med>=0.01:
+                    warn.append('SHIFT_SPIKE')
+                if cross[i]: hard.append('TRANSECT_CROSSING')
+                hard=list(dict.fromkeys(hard)); warn=list(dict.fromkeys(warn))
+                status[i]='REVIEW' if hard else 'WARNING' if warn else 'PASS'
+                flags[i]=';'.join(hard+warn); steps[i]=st; hardmap[i]=hard; medians[i]=med
+            feedback.pushInfo(label+' statuses: '+str(dict(Counter(status.values()))))
+            return status,flags,steps,cross,hardmap,medians
+
+        # Include geometric conflicts newly diagnosed by the expanded QC.
+        rs,rf,_,rc,rhard,_=assess(raw,'Expanded raw QC')
+        for i in ids:
+            cancel()
+            if rows[i]['qc']!='REVIEW' and rs[i]!='REVIEW': continue
+            normal=normals[i]
+            if normal is None:
+                wr[i]='DEGENERATE_WINDOW'; continue
+            ux,uy=normal; p=rows[i]['origin']
+            line=QgsGeometry.fromPolylineXY([
+                QgsPointXY(p.x()-search*ux,p.y()-search*uy),
+                QgsPointXY(p.x()+search*ux,p.y()+search*uy)])
+            oh=self._candidates(line,old_banks,p,ux,uy,search,old_route)
+            nh=self._candidates(line,new_banks,p,ux,uy,search,new_route)
+            a,ae=self._pick(oh); b,be=self._pick(nh)
+            if ae or be:
+                wr[i]='OLD_{};NEW_{}'.format(ae or 'OK',be or 'OK'); continue
+            c=make(i,a['point'],b['point'],a['measure'],b['measure'],normal,len(oh),len(nh))
+            win[i]=c
+            hard,_=geometric(i,c)
+            if hard: wr[i]=';'.join(hard); continue
+            active[i]=c; method[i]='WINDOW'; wr[i]='SELECTED'
+
+        # Simultaneous window proposals, then finite rollback of conflicts.
+        # No alternative window factors or iterative reconstruction.
+        while True:
+            ws,wf,wstep,wcross,whard,wmed=assess(active,'Window candidate QC')
+            rejected=[i for i in ids if method[i]=='WINDOW' and whard[i]]
+            if not rejected: break
+            for i in rejected:
+                wr[i]='REVERTED:'+';'.join(whard[i]); active[i]=raw[i]; method[i]='ORIGINAL'
+        self._report_crossings('After window correction',wcross,feedback)
+        after_window={i:dict(v) for i,v in active.items()}
+        blocks=[]
+        for i in ids:
+            if ws[i]!='REVIEW': continue
+            if blocks and adjacent(blocks[-1][-1],i): blocks[-1].append(i)
+            else: blocks.append([i])
+
+        def reliable(i):
+            return (i in after_window and ws[i] in ('PASS','WARNING') and not wcross[i]
+                    and all(after_window[i][k+'_measure'] is not None for k in routes))
+
+        # ONE proportional pass, frozen anchors, independent arc lengths.
+        for block,group in enumerate(blocks,1):
+            cancel()
+            a,b=group[0],group[-1]; u,d=a-1,b+1
+            for i in group: meta[i]=(block,None,None,None)
+            if old_route is None or new_route is None:
+                for i in group: pr[i]='CONTINUOUS_BANK_ROUTE_UNAVAILABLE'
+                continue
+            if not (reliable(u) and reliable(d) and adjacent(u,a) and adjacent(b,d)):
+                for i in group: pr[i]='NO_RELIABLE_BOUNDING_ANCHORS'
+                continue
+            us,ds=rows[u]['chainage'],rows[d]['chainage']
+            limits={k:(after_window[u][k+'_measure'],after_window[d][k+'_measure']) for k in routes}
+            for i in group: meta[i]=(block,us,ds,None)
+            if ds<=us or any(not 0<=x<y<=routes[k].length() for k,(x,y) in limits.items()):
+                for i in group: pr[i]='NONMONOTONIC_OR_INVALID_ANCHORS'
+                continue
+            for i in group:
+                cancel()
+                f=(rows[i]['chainage']-us)/(ds-us)
+                om=limits['old'][0]+f*(limits['old'][1]-limits['old'][0])
+                nm=limits['new'][0]+f*(limits['new'][1]-limits['new'][0])
+                a=point(old_route,om); b=point(new_route,nm)
+                normal=normals[i] or (rows[i]['ux'],rows[i]['uy'])
+                c=make(i,a,b,om,nm,normal)
+                prop[i]=c; active[i]=c; method[i]='PROPORTIONAL'
+                meta[i]=(block,us,ds,f); pr[i]='GENERATED'
+        fs,ff,fstep,fcross,fhard,fmed=assess(active,'Final proportional QC')
+
+        fields = QgsFields(raw_fields)
+        sink,dest=self.parameterAsSink(parameters,self.PROCESSED,context,fields,QgsWkbTypes.LineString,crs)
+        if sink is None: raise QgsProcessingException('Cannot create processed output.')
+        def rnd(v): return round(v,3) if v is not None else None
+        for i in ids:
+            cancel()
+            r = rows[i]
+            v = active[i]
+            feature = QgsFeature(fields)
+            feature.setGeometry(v['geometry'])
+            attrs = [rnd(r['chainage']), fs[i], ff[i], method[i],
+                     rnd(v['shift']), v['direction'], rnd(v['signed']),
+                     rnd(v['bank_change']), v['bank_status']]
+            if len(attrs) != fields.count():
+                raise QgsProcessingException('Processed attribute schema mismatch.')
+            feature.setAttributes(attrs)
+            if not sink.addFeature(feature,QgsFeatureSink.FastInsert):
+                raise QgsProcessingException('Cannot write processed measurement.')
+        del sink
+        if context.willLoadLayerOnCompletion(dest):
+            context.layerToLoadOnCompletionDetails(dest).name=(
+                ('Left' if bank_select==0 else 'Right')+'_Bank_Shifting_QC_Processed')
+        feedback.pushInfo('Excluded missing/invalid raw pairs: {}'.format(len(rows)-len(ids)))
+        feedback.pushInfo('Proportional blocks: {}; candidates: {}'.format(len(blocks),len(prop)))
+        feedback.pushInfo('Final methods: '+str(dict(Counter(method.values()))))
+        feedback.pushInfo('Final QC: '+str(dict(Counter(fs.values()))))
+        feedback.pushInfo('QC reconstruction and export: {:.3f} s'.format(time.perf_counter()-started))
+        return dest
 
 
 def bankline_shifting_intersection_points(geometry):

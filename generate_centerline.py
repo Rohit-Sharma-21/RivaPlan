@@ -12,13 +12,13 @@ Method:
 6) Create a dissolved exclusion buffer around both banks.
 7) Retain only exploded Voronoi segments disjoint from the bank buffer.
 8) Use the retained Voronoi segments directly as an undirected graph.
-9) Use the graph node nearest to each end-cap midpoint as the start and end node.
+9) Use end-cap midpoints as targets and select distinct nearby graph nodes in the same connected component.
 10) Trace one continuous start-to-end route using Dijkstra's algorithm.
 
 Notes:
 - Densification defaults to 5 m and is adjustable.
 - Intermediate layers are handled as temporary QGIS outputs.
-- A fixed 0.50 metre bank-exclusion distance is used internally.
+- The bank-exclusion buffer distance is adjustable and defaults to 0.50 m.
 - The working CRS must be projected with metre units; no region-specific CRS is assumed.
 """
 
@@ -86,6 +86,7 @@ class mergingbanklines(QgsProcessingAlgorithm):
     OUTPUT = 'OUTPUT'
     DENSIFY_INTERVAL = 'DENSIFY_INTERVAL'
     BANK_EXCLUSION_DISTANCE = 'BANK_EXCLUSION_DISTANCE'
+    MAX_TERMINAL_SNAP = 'MAX_TERMINAL_SNAP'
 
     def tr(self, string):
         return QCoreApplication.translate('Processing', string)
@@ -113,6 +114,7 @@ class mergingbanklines(QgsProcessingAlgorithm):
 </ul><h4>Advanced Parameters</h4><ul>
 <li><b>Working CRS:</b> Optional projected CRS in metres; defaults to the left bank CRS.</li>
 <li><b>Bankline densification interval:</b> Spacing used to densify banklines (m); default 5 m.</li>
+<li><b>Maximum terminal snapping distance:</b> 0 selects an automatic local search radius; positive values specify a maximum in metres. Both terminal nodes must belong to one connected component and be visible from their end-cap midpoints.</li>
 <li><b>Bank-exclusion buffer distance:</b> Buffer around both banklines used to exclude nearby Voronoi segments (m); default 0.50 m. Smaller values may help preserve connections in narrow channels.</li>
 </ul><h4>Output</h4><p>Generated river centerline.</p>
 <p>For detailed documentation, see the <a href="https://github.com/Rohit-Sharma-21/RivaPlan">RivaPlan GitHub page</a>.</p>""")
@@ -152,11 +154,21 @@ class mergingbanklines(QgsProcessingAlgorithm):
                 defaultValue=0.50, minValue=0.001))
 
         self.addParameter(
+            QgsProcessingParameterNumber(
+                self.MAX_TERMINAL_SNAP,
+                self.tr('Maximum terminal snapping distance (m; 0 = automatic)'),
+                type=QgsProcessingParameterNumber.Double,
+                defaultValue=0.0, minValue=0.0))
+
+        self.addParameter(
             QgsProcessingParameterFeatureSink(
                 'Centerline',  # self.OUTPUT
                 self.tr('Centerline'),
                 type=QgsProcessing.TypeVectorAnyGeometry,
                 createByDefault=True, supportsAppend=True, defaultValue=None))
+
+        parameter = self.parameterDefinition(self.MAX_TERMINAL_SNAP)
+        parameter.setFlags(parameter.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
 
         # Optional settings appear under the collapsible Advanced Parameters section.
         parameter = self.parameterDefinition(self.OUTPUT_CRS)
@@ -901,6 +913,7 @@ class mergingbanklines(QgsProcessingAlgorithm):
         # --------------------------------------------------------------
         # Calculate the midpoint of each end cap.
         # --------------------------------------------------------------
+        closure_features.sort(key=lambda f: int(f['cap_id']))
         cap_midpoints = []
 
         for closure_feature in closure_features:
@@ -921,73 +934,137 @@ class mergingbanklines(QgsProcessingAlgorithm):
 
             cap_midpoints.append({
                 'closure_fid': closure_feature.id(),
+                'cap_length': closure_length,
                 'point': QgsPointXY(midpoint_geometry.asPoint())
             })
 
         # --------------------------------------------------------------
-        # Rank graph nodes by distance from each end-cap midpoint.
-        # Two distinct graph nodes are required.
+        # Connectivity-aware terminal selection. End-cap midpoints are
+        # geometric targets, not necessarily vertices of the Voronoi graph.
+        # Do not add artificial graph edges or bridge disconnected components.
         # --------------------------------------------------------------
-        def graph_node_ranking(target_point):
-            ranking = []
-            for key, graph_point in node_coordinates.items():
-                dx = graph_point.x() - target_point.x()
-                dy = graph_point.y() - target_point.y()
-                distance = (dx * dx + dy * dy) ** 0.5
-                ranking.append((distance, key))
+        component_of = {}
+        component_sizes = []
+        for root in adjacency:
+            if feedback.isCanceled():
+                return {}
+            if root in component_of:
+                continue
+            cid = len(component_sizes)
+            stack = [root]
+            component_of[root] = cid
+            size = 0
+            while stack:
+                if feedback.isCanceled():
+                    return {}
+                u = stack.pop()
+                size += 1
+                for v, _, _ in adjacency[u]:
+                    if v not in component_of:
+                        component_of[v] = cid
+                        stack.append(v)
+            component_sizes.append(size)
 
-            ranking.sort(key=lambda item: item[0])
-            return ranking
+        feedback.pushInfo('Voronoi connected components: {}; largest: {} nodes.'.format(
+            len(component_sizes), max(component_sizes)))
 
-        first_ranking = graph_node_ranking(
-            cap_midpoints[0]['point'])
-        second_ranking = graph_node_ranking(
-            cap_midpoints[1]['point'])
+        # Limit the snapping search near each end. Automatic radius is
+        # based on the local cap length and sampling interval, and capped
+        # at 25% of the straight-line distance between the cap midpoints.
+        # An explicit positive user setting replaces the local radius,
+        # but the separation safeguard remains in force.
+        cap_separation = cap_midpoints[0]['point'].distance(cap_midpoints[1]['point'])
+        if cap_separation <= 0:
+            raise QgsProcessingException('End-cap midpoints coincide.')
+        max_snap = self.parameterAsDouble(parameters, self.MAX_TERMINAL_SNAP, context)
+        if not math.isfinite(max_snap) or max_snap < 0:
+            raise QgsProcessingException('Maximum terminal snapping distance must be finite and nonnegative.')
+        limits = [min(max_snap if max_snap > 0 else max(c['cap_length'], 5.0 * densify_interval),
+                      0.25 * cap_separation) for c in cap_midpoints]
+        feedback.pushInfo('Terminal snapping limits: START {:.3f} m; END {:.3f} m.'.format(*limits))
 
-        if not first_ranking or not second_ranking:
+        # Test straight-line visibility to the cap midpoint to avoid
+        # snapping across a bank or across an intervening meander.
+        channel_layer = QgsProcessingUtils.mapLayerFromString(
+            outputs['RiverChannelPolygon']['OUTPUT'], context)
+        if channel_layer is None:
+            raise QgsProcessingException('Could not load channel polygon for terminal selection.')
+        channel_geoms = [QgsGeometry(f.geometry()) for f in channel_layer.getFeatures()
+                         if f.hasGeometry() and not f.geometry().isEmpty()]
+        if not channel_geoms:
+            raise QgsProcessingException('No channel polygon available for terminal selection.')
+        channel = QgsGeometry.unaryUnion(channel_geoms)
+        if channel.isNull() or channel.isEmpty() or not channel.isGeosValid():
+            raise QgsProcessingException('Invalid channel polygon for terminal selection.')
+        # A 1 mm buffer is only for numerical precision at cap endpoints.
+        visibility_polygon = channel.buffer(graph_snap_tolerance, 5)
+        if visibility_polygon.isNull() or visibility_polygon.isEmpty():
+            raise QgsProcessingException('Could not prepare channel visibility polygon.')
+        visibility_engine = QgsGeometry.createGeometryEngine(visibility_polygon.constGet())
+        visibility_engine.prepareGeometry()
+
+        def visible(target, point):
+            if target.distance(point) <= 1e-9:
+                return True
+            connector = QgsGeometry.fromPolylineXY([target, point])
+            return visibility_engine.contains(connector.constGet())
+
+        # Retain the two nearest admissible nodes for each component and
+        # each cap. Two suffice for the exact minimum total snap distance
+        # with the constraint that the selected nodes must be distinct.
+        def candidates_for_cap(target, limit):
+            ranked = []
+            for key, point in node_coordinates.items():
+                distance = target.distance(point)
+                if distance <= limit:
+                    ranked.append((distance, key))
+            ranked.sort()
+            choices = {}
+            for distance, key in ranked:
+                if feedback.isCanceled():
+                    return None
+                cid = component_of[key]
+                bucket = choices.setdefault(cid, [])
+                if len(bucket) < 2 and visible(target, node_coordinates[key]):
+                    bucket.append((distance, key))
+            return {cid: bucket for cid, bucket in choices.items() if bucket}
+
+        first_candidates = candidates_for_cap(cap_midpoints[0]['point'], limits[0])
+        second_candidates = candidates_for_cap(cap_midpoints[1]['point'], limits[1])
+        if first_candidates is None or second_candidates is None:
+            return {}
+        shared = first_candidates.keys() & second_candidates.keys()
+        best = None
+        for cid in shared:
+            for first in first_candidates[cid]:
+                for second in second_candidates[cid]:
+                    if first[1] == second[1]:
+                        continue
+                    score = (first[0] + second[0], max(first[0], second[0]),
+                             -component_sizes[cid], first[1], second[1])
+                    if best is None or score < best[0]:
+                        best = (score, cid, first, second)
+        if best is None:
             raise QgsProcessingException(
-                "No graph nodes were available for terminal selection.")
-
-        first_choice = first_ranking[0]
-        second_choice = second_ranking[0]
-
-        # If both cap midpoints choose the same node, compare the two
-        # valid alternatives and use the lower combined snap distance.
-        if first_choice[1] == second_choice[1]:
-            alternatives = []
-
-            if len(first_ranking) > 1:
-                alternatives.append((
-                    first_ranking[1][0] + second_choice[0],
-                    first_ranking[1],
-                    second_choice
-                ))
-
-            if len(second_ranking) > 1:
-                alternatives.append((
-                    first_choice[0] + second_ranking[1][0],
-                    first_choice,
-                    second_ranking[1]
-                ))
-
-            if not alternatives:
-                raise QgsProcessingException(
-                    "Two distinct terminal graph nodes could not "
-                    "be identified.")
-
-            alternatives.sort(key=lambda item: item[0])
-            first_choice = alternatives[0][1]
-            second_choice = alternatives[0][2]
-
-        start_node = first_choice[1]
-        end_node = second_choice[1]
-
-        start_snap_distance = first_choice[0]
-        end_snap_distance = second_choice[0]
-
-        if start_node == end_node:
-            raise QgsProcessingException(
-                "The two end caps were linked to the same graph node.")
+                'No connected route was found between the selected start and end nodes '
+                'in the Step 18 Voronoi network: no shared component has distinct '
+                'visible nodes within the terminal snapping limits '
+                '(START {:.3f} m; END {:.3f} m; candidate components {} / {}).'.format(
+                    limits[0], limits[1], len(first_candidates), len(second_candidates)))
+        _, selected_component, first_choice, second_choice = best
+        start_snap_distance, start_node = first_choice
+        end_snap_distance, end_node = second_choice
+        feedback.pushInfo('Connectivity-aware terminal selection: component {} ({} nodes).'.format(
+            selected_component + 1, component_sizes[selected_component]))
+        # Report whether the old independent-nearest strategy would have
+        # picked a different node. No geometry is appended to the route.
+        nearest_start = min(node_coordinates, key=lambda k: (cap_midpoints[0]['point'].distance(node_coordinates[k]), k))
+        nearest_end = min(node_coordinates, key=lambda k: (cap_midpoints[1]['point'].distance(node_coordinates[k]), k))
+        feedback.pushInfo('Independent nearest nodes in same component: {}.'.format(
+            component_of[nearest_start] == component_of[nearest_end]))
+        feedback.pushInfo('Connectivity-aware terminal adjustment: START {}; END {}.'.format(
+            'changed' if start_node != nearest_start else 'unchanged',
+            'changed' if end_node != nearest_end else 'unchanged'))
 
         selected_anchors = [
             {
@@ -1076,7 +1153,9 @@ class mergingbanklines(QgsProcessingAlgorithm):
             QgsField('closure_id', QVariant.String),
             QgsField('snap_dist', QVariant.Double),
             QgsField('node_x', QVariant.Double),
-            QgsField('node_y', QVariant.Double)
+            QgsField('node_y', QVariant.Double),
+            QgsField('component', QVariant.Int),
+            QgsField('degree', QVariant.Int)
         ])
         anchor_layer.updateFields()
 
@@ -1092,6 +1171,8 @@ class mergingbanklines(QgsProcessingAlgorithm):
             feature['snap_dist'] = float(anchor['distance'])
             feature['node_x'] = float(anchor['node_point'].x())
             feature['node_y'] = float(anchor['node_point'].y())
+            feature['component'] = selected_component + 1
+            feature['degree'] = len({v for v, _, _ in adjacency[anchor['node_key']]})
             anchor_features.append(feature)
 
         anchor_provider.addFeatures(anchor_features)

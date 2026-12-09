@@ -23,6 +23,7 @@ In QGIS, open:
 | **Working CRS (advanced)** | Optional projected CRS in metres; defaults to left bank CRS. |
 | **Bankline densification interval (advanced)** | Spacing in metres for adding bank vertices; default **5 m**, adjustable (positive value). |
 | **Bank-exclusion buffer distance (advanced)** | Dissolved buffer around the two banks used to filter nearby Voronoi segments; default **0.50 m**, adjustable (positive value). |
+| **Maximum terminal snapping distance (advanced)** | Default **0 m** (automatic); a positive value specifies a maximum search distance in metres, subject to the endpoint-separation safeguard. |
 | **Centerline** | Output vector line layer containing the generated river centerline. |
 
 A **projected working CRS with metre units is required**. Each bank input must contain exactly **one continuous line feature**; the banklines must not intersect or overlap. Inputs with different CRSs are reprojected to the selected working CRS.
@@ -35,7 +36,9 @@ A **projected working CRS with metre units is required**. Each bank input must c
   <img src="images/bankline_to_centerline.png" alt="RivaPlan centerline generation tool" width="900">
 </p>
 
-Supply one continuous left and right bankline feature, select the output, and expand **Advanced Parameters** to adjust working CRS, densification and bank-exclusion distance. For narrow channels with network disconnections, testing a smaller positive exclusion distance may help, but successful reconstruction is not guaranteed.
+> Interface illustration: the v2.2.0 interface additionally includes the maximum terminal snapping distance described above.
+
+Supply one continuous left and right bankline feature, select the output, and expand **Advanced Parameters** to adjust working CRS, densification, bank-exclusion distance and maximum terminal snapping distance. For narrow channels with network disconnections, testing a smaller positive exclusion distance may help, but successful reconstruction is not guaranteed.
 
 ---
 
@@ -55,11 +58,11 @@ The centerline is generated through the following automated workflow:
 
 6. The Voronoi network is clipped to the river-channel polygon.
 
-7. Voronoi segments located immediately adjacent to the banklines are filtered from the network using an a **user-selected bank-exclusion buffer (0.50 m default)**; a single dissolved buffer covers both banks.
+7. Voronoi segments located immediately adjacent to the banklines are filtered from the network using a **user-selected bank-exclusion buffer (0.50 m default)**; a single dissolved buffer covers both banks.
 
 8. The remaining Voronoi segments are converted into an undirected graph in which segment length represents traversal cost.
 
-9. The graph nodes nearest to the midpoints of the two end caps are selected as the start and end nodes.
+9. Connected components of the filtered graph are identified. Distinct terminal nodes visible from the two end-cap midpoints are selected within the same connected component, minimizing the combined snapping distances. The automatic search radius at each end is the greater of the end-cap length and five times the densification interval, capped at 25% of the straight-line separation between the end-cap midpoints. A positive user-defined snapping distance replaces the automatic local radius, but the separation cap remains in force.
 
 10. **Dijkstra's shortest-path algorithm** is used to identify one continuous route through the filtered Voronoi network.
 
@@ -91,8 +94,7 @@ For reliable centerline generation:
 - Use continuous left and right banklines covering approximately the same river reach.
 - Both banklines should have identifiable upstream and downstream endpoints.
 - Major geometry or topology errors should be corrected before processing.
-- A projected CRS should be used.
-- Metric CRS units are recommended when working with river dimensions in metres.
+- A projected working CRS with metre units is required.
 - Banklines should represent the opposing channel margins rather than disconnected channel fragments.
 
 ---
@@ -100,6 +102,8 @@ For reliable centerline generation:
 ## Notes
 
 The **5 m densification interval** and **0.50 m bank-exclusion buffer distance** are editable **advanced parameters**, not fixed constants. More closely spaced vertices generally increase the Voronoi processing load. Very large buffer distances may disconnect the usable Voronoi network.
+
+The terminal search does not bridge disconnected Voronoi components or add artificial links between them. Inspect the terminal snapping diagnostics if the selected endpoints differ from the independently nearest nodes.
 
 Intermediate processing layers are generated as temporary QGIS layers, while only the final centerline is returned as the primary output.
 
@@ -110,6 +114,6 @@ Intermediate processing layers are generated as temporary QGIS layers, while onl
 - Processing logs report timings for preprocessing, Voronoi filtering, graph construction and route extraction. Diagnostics warn if the final route lies outside the selected polygon or crosses a bank.
 - The centerline represents **one analysis corridor**. Braided rivers can be analysed using their two outer boundaries, but internal anabranches are not separately extracted. The tool does not automatically segment entire river networks.
 - The maximum supported number of vertices has **not** been established. Runtime and memory use depend on reach length, geometry and densification. Always inspect the resulting line in difficult bends.
-- QGIS may produce a disconnected Voronoi network if geometry is unsuitable or too much linework is removed by the buffer; in that case the algorithm reports that no connected route was found.
+- QGIS may produce a disconnected Voronoi network if geometry is unsuitable or too much linework is removed by the buffer; the connectivity-aware selection can recover a route when suitable terminal nodes exist in a common component, but cannot repair a genuinely fragmented longitudinal network. If no admissible pair exists, the algorithm reports an error. Inspect the inputs and review the snapping and buffer settings.
 
 [Return to tool documentation](README.md)

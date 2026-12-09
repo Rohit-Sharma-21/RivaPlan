@@ -1,4 +1,4 @@
-"""Run the 16 RivaPlan synthetic regression checks in a standalone QGIS Python process.
+"""Run the 22 RivaPlan synthetic regression checks in a standalone QGIS Python process.
 
 Usage (from a QGIS / OSGeo4W Python environment):
     python tests/run_standalone.py
@@ -24,6 +24,7 @@ SUITES = (
     ('run_additional_tests.py', 'results', 'booleans'),
     ('run_generation_qc_tests.py', 'checks', 'booleans'),
     ('run_remaining_qc_tests.py', 'results', 'booleans'),
+    ('run_v220_tests.py', 'results', 'booleans'),
 )
 
 
@@ -110,8 +111,8 @@ def main():
             total += len(checks)
             passed_total += successes
         print('\nSTANDALONE RESULT: {}/{} tests passed'.format(passed_total, total))
-        if total != 16:
-            print('WARNING: Expected 16 tests; found {}'.format(total))
+        if total != 22:
+            print('WARNING: Expected 22 tests; found {}'.format(total))
             return 2
         return 0 if passed_total == total else 1
     finally:

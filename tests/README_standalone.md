@@ -1,35 +1,27 @@
 # Standalone RivaPlan regression runner
 
-`run_standalone.py` executes the four existing synthetic test batches outside the QGIS desktop interface, using QGIS's own Python environment. It registers the local repository's `provider.py` and the seven algorithm scripts without altering the plugin installed in a QGIS profile.
-
-It requires the following files in the same `tests/` directory:
-
-- `run_smoke_tests.py`
-- `run_additional_tests.py`
-- `run_generation_qc_tests.py`
-- `run_remaining_qc_tests.py`
+`run_standalone.py` runs the five synthetic test batches in a standalone QGIS Python process. It registers the local repository provider and seven algorithm modules, without changing any plugin installed in a QGIS profile.
 
 ## Windows
 
-1. Open **OSGeo4W Shell** installed with QGIS.
-2. Change directory to your local RivaPlan GitHub repository (the directory containing `provider.py`):
+Open the OSGeo4W Shell provided with QGIS, change directory to the repository root (containing `provider.py`), and run:
 
-   ```bat
-   cd /d "F:\SAS_Drive\workfolder_SAS\paper_writeups\03_qgis_plugins\GitHub\RivaPlan\RivaPlan"
-   ```
+```bat
+python-qgis.bat tests\run_standalone.py
+```
 
-3. Try the QGIS Python launcher for your installation:
+Depending on the installation, use `python-qgis-ltr.bat` instead, or the full path to the corresponding launcher. An explicit QGIS prefix can be supplied with `--prefix`; `--plugin-dir` can identify a different repository root.
 
-   ```bat
-   python-qgis.bat tests\run_standalone.py
-   ```
+## Linux / CI
 
-   Some installations use `python-qgis-ltr.bat` instead. If the launcher is not on PATH, find the installed QGIS `bin` folder and invoke its full path (for example `C:\OSGeo4W\bin\python-qgis-ltr.bat`).
+With QGIS Python bindings and Processing installed, run from the repository root:
 
-On Linux with QGIS Python bindings installed, run `python3 tests/run_standalone.py` from the repository root.
+```sh
+QT_QPA_PLATFORM=offscreen /usr/bin/python3 tests/run_standalone.py
+```
 
 ## Results
 
-A successful run prints `STANDALONE RESULT: 16/16 tests passed` and exits with code `0`. A regression failure exits with code `1`; bootstrap problems or missing tests return code `2`. Each test writes only synthetic temporary outputs.
+The updated suite expects `STANDALONE RESULT: 22/22 tests passed`. Exit code 0 indicates that all 22 checks passed; exit code 1 indicates a regression failure; exit code 2 indicates a bootstrap or suite-count error. Temporary outputs are retained for inspection. Do not run with Python optimization (`-O`), which disables assertions.
 
-**Important:** These are regression tests, not a measured code coverage report. Successful tests in a desktop QGIS console do not guarantee the same results in a headless environment. Run this separately before configuring GitHub Actions.
+This is a new portable suite, distinct from the 23-check installed-plugin Windows verification completed on 9 December 2026. Run it before reporting new CI results. See [test overview](README.md) for the scope and limitations.

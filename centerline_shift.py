@@ -3,7 +3,7 @@
 
 Perpendiculars originate at regular chainages on the NEW centerline.
 The nearest OLD centerline crossing is selected by distance ALONG that
-perpendicular, not by a neighbourhood search. QC flags are diagnostic only.
+perpendicular, not by a neighbourhood search. Raw QC flags are diagnostic; second output contains two-stage reconstruction.
 """
 
 import math
@@ -20,7 +20,7 @@ from qgis.core import (
     QgsProcessingParameterFeatureSink, QgsProcessingParameterNumber,
     QgsProcessingParameterVectorLayer, QgsProcessingUtils,
     QgsProcessingParameterDefinition,
-    QgsUnitTypes, QgsWkbTypes,
+    QgsUnitTypes, QgsWkbTypes, QgsSpatialIndex,
 )
 from qgis import processing
 
@@ -52,6 +52,54 @@ class _QuietFeedback(QgsProcessingFeedback):
         self.parent.pushWarning(message)
 
 
+def conflict(a, b):
+    # Distinct nonzero displacement lines must not intersect, including
+    # endpoint touches or overlaps. Zero-shift records are not transects.
+    return (a.length() > 1e-8 and b.length() > 1e-8
+            and a.intersects(b))
+
+
+def crossing_partners(geoms, feedback):
+    """All intersecting pairs, including non-adjacent chainages."""
+    index = QgsSpatialIndex()
+    partners = {i: set() for i in geoms}
+    for i, g in geoms.items():
+        if feedback.isCanceled():
+            raise QgsProcessingException('Crossing QC cancelled.')
+        if g.length() <= 1e-8:
+            continue
+        f = QgsFeature(i)
+        f.setGeometry(g)
+        index.addFeature(f)
+    for i, g in geoms.items():
+        if feedback.isCanceled():
+            raise QgsProcessingException('Crossing QC cancelled.')
+        if g.length() <= 1e-8:
+            continue
+        for j in index.intersects(g.boundingBox()):
+            if j > i and conflict(g, geoms[j]):
+                partners[i].add(j)
+                partners[j].add(i)
+    return partners
+
+
+def report_crossings(label, partners, feedback):
+    feedback.pushInfo('{}: {} conflicting transects; {} intersecting pairs'.format(
+        label, sum(bool(v) for v in partners.values()),
+        sum(len(v) for v in partners.values()) // 2))
+
+def extra_hit(g, line, intended):
+    if g.length() <= 1e-8:
+        return False
+    h = g.intersection(line)
+    if h.isEmpty():
+        return False  # endpoint checked by distance separately
+    if h.type() != QgsWkbTypes.PointGeometry:
+        return True
+    hits = h.asMultiPoint() if h.isMultipart() else [h.asPoint()]
+    return any(QgsPointXY(p).distance(intended) > 0.02 for p in hits)
+
+
 class centerlineshifting(QgsProcessingAlgorithm):
     NEWCL = 'NEWCL'
     OLDCL = 'OLDCL'
@@ -64,6 +112,7 @@ class centerlineshifting(QgsProcessingAlgorithm):
     PROGRESSION_MIN = 'PROGRESSION_MIN'
     PROGRESSION_MAX = 'PROGRESSION_MAX'
     OUTPUT = 'OUTPUT'
+    PROCESSED = 'PROCESSED'
 
     def tr(self, value):
         return QCoreApplication.translate('Processing', value)
@@ -105,12 +154,19 @@ class centerlineshifting(QgsProcessingAlgorithm):
           <li><b>Intersection progression limits:</b> Flag unusual distances between successive intersections along the older centerline.</li>
         </ul>
 
-        <h4>Output</h4>
-        <p>Produces centerline-shifting lines with displacement, direction,
-        signed shift and quality-control flags.</p>
-
-        <p>For detailed methodology and documentation, visit the
-        <a href="https://github.com/Rohit-Sharma-21/RivaPlan">RivaPlan GitHub page</a>.</p>
+<h4>Outputs and quality control</h4>
+<p>Two line layers use the same attribute schema. The raw layer preserves original perpendicular measurements, including missing or invalid pairs with NULL displacement. The processed layer retains measurable records at their original chainages. Window correction uses a direction chord spanning half the chainage interval on either side. Remaining bounded REVIEW blocks may be reconstructed proportionally between reliable anchors. Proportional lines are straight correspondence vectors, not necessarily perpendicular or aligned with the reference sampling point.</p>
+<ul>
+<li><b>Chainage:</b> Fixed reference centerline distance (m).</li>
+<li><b>QC_Status:</b> Raw PASS means no initial review trigger; raw REVIEW identifies candidates for inspection or reconstruction. NO_INTERSECTION indicate missing or ambiguous measurements. Processed PASS means no detected final issue; WARNING means an unusual characteristic without a detected hard geometric conflict; REVIEW means a geometric concern remains. PASS does not establish independent measurement accuracy.</li>
+<li><b>QC_Flags:</b> Reasons for the QC status at the relevant stage. Multiple reasons are separated by semicolons.</li>
+<li><b>Method:</b> ORIGINAL, WINDOW or PROPORTIONAL. All raw measurements use ORIGINAL.</li>
+<li><b>Shift:</b> Absolute displacement (m); straight-line length for proportional reconstruction.</li>
+<li><b>Direction:</b> Left or Right looking downstream, or No Shift. Ensure the reference centerline is oriented upstream to downstream.</li>
+<li><b>SignedShift:</b> Negative for downstream-left and positive for downstream-right. For oblique reconstructions the sign describes direction, not the perpendicular component.</li>
+</ul>
+<p>Compare raw and processed layers by Chainage. Inspect remaining REVIEW records and interpret WARNING records in their geomorphic context. Intermediate diagnostics remain internal and summary counts are reported in the processing log. GeoPackage is recommended to preserve field names and flag text.</p>
+<p><a href="https://github.com/Rohit-Sharma-21/RivaPlan">RivaPlan documentation</a></p>
         """)
 
     def initAlgorithm(self, config=None):
@@ -154,6 +210,10 @@ class centerlineshifting(QgsProcessingAlgorithm):
             self.addParameter(parameter)
         self.addParameter(QgsProcessingParameterFeatureSink(
             self.OUTPUT, self.tr('Centerline Shifting (Hub Lines)'),
+            type=QgsProcessing.TypeVectorLine,
+            createByDefault=True, supportsAppend=False))
+        self.addParameter(QgsProcessingParameterFeatureSink(
+            self.PROCESSED, self.tr('Centerline Shifting (QC Processed)'),
             type=QgsProcessing.TypeVectorLine,
             createByDefault=True, supportsAppend=False))
 
@@ -427,6 +487,9 @@ class centerlineshifting(QgsProcessingAlgorithm):
         fb.setCurrentStep(3)
         records.sort(key=lambda record: record['chainage'])
         counts = Counter()
+        raw_cross = crossing_partners({i: r['geometry'] for i, r in enumerate(records)
+                                      if r['shift'] is not None}, feedback)
+        report_crossings('Raw crossing QC', raw_cross, feedback)
         # The nearest transect intersection stays selected. Only its
         # longitudinal progression on the OLD centerline is assessed.
         # A missing previous intersection prevents a step assessment;
@@ -462,6 +525,9 @@ class centerlineshifting(QgsProcessingAlgorithm):
                 flags.append('SHIFT_SPIKE')
             if record['progression_flag']:
                 flags.append('IRREGULAR_PROGRESSION')
+            record['raw_cross_n'] = len(raw_cross.get(index, ()))
+            if record['raw_cross_n']:
+                flags.append('TRANSECT_CROSSING')
             record['flags'] = ';'.join(flags)
             record['qc'] = ('NO_INTERSECTION' if record['shift'] is None
                             else 'REVIEW' if flags else 'VALID')
@@ -471,13 +537,12 @@ class centerlineshifting(QgsProcessingAlgorithm):
 
         fields = QgsFields()
         fields.append(QgsField('Chainage', QVariant.Double))
+        fields.append(QgsField('QC_Status', QVariant.String, len=32))
+        fields.append(QgsField('QC_Flags', QVariant.String, len=512))
+        fields.append(QgsField('Method', QVariant.String, len=32))
         fields.append(QgsField('Shift', QVariant.Double))
-        fields.append(QgsField('Direction', QVariant.String, len=20))
+        fields.append(QgsField('Direction', QVariant.String, len=32))
         fields.append(QgsField('SignedShift', QVariant.Double))
-        fields.append(QgsField('QC_Status', QVariant.String, len=20))
-        fields.append(QgsField('QC_Flags', QVariant.String, len=120))
-        fields.append(QgsField('OldStep', QVariant.Double))
-        fields.append(QgsField('SearchLen', QVariant.Int))
         sink, output_id = self.parameterAsSink(
             parameters, self.OUTPUT, context, fields,
             QgsWkbTypes.LineString, working_crs)
@@ -488,12 +553,12 @@ class centerlineshifting(QgsProcessingAlgorithm):
             feature.setGeometry(record['geometry'])
             feature.setAttributes([
                 round(record['chainage'], 3),
-                round(record['shift'], 3) if record['shift'] is not None else None,
+                'PASS' if record['qc'] == 'VALID' else record['qc'],
+                record['flags'],
+                'ORIGINAL',
+                None if record['shift'] is None else round(record['shift'], 3),
                 record['direction'],
-                round(record['signed'], 3) if record['signed'] is not None else None,
-                record['qc'], record['flags'],
-                round(record['old_step'], 3) if record['old_step'] is not None else None,
-                int(round(2 * search_half)),
+                None if record['signed'] is None else round(record['signed'], 3),
             ])
             if not sink.addFeature(feature, QgsFeatureSink.FastInsert):
                 raise QgsProcessingException('Cannot write output at {:.3f} m.'.format(
@@ -501,12 +566,12 @@ class centerlineshifting(QgsProcessingAlgorithm):
         del sink
         qc_seconds = time.perf_counter() - started - preparation_seconds - transect_seconds - intersection_seconds
         fb.setCurrentStep(4)
-        details = context.layerToLoadOnCompletionDetails(output_id)
-        details.name = 'Centerline_Shifting'
+        if context.willLoadLayerOnCompletion(output_id):
+            context.layerToLoadOnCompletionDetails(output_id).name = 'Centerline_Shifting'
         total_seconds = time.perf_counter() - started
         feedback.pushInfo('--- RivaPlan centerline shifting quality checks ---')
         feedback.pushInfo('Chainage points: {}'.format(len(records)))
-        for status in ['VALID', 'REVIEW', 'NO_INTERSECTION', 'SHARP_BEND', 'SHIFT_SPIKE', 'IRREGULAR_PROGRESSION']:
+        for status in ['VALID', 'REVIEW', 'NO_INTERSECTION', 'SHARP_BEND', 'SHIFT_SPIKE', 'IRREGULAR_PROGRESSION', 'TRANSECT_CROSSING']:
             feedback.pushInfo('{}: {}'.format(status, counts[status]))
         if counts['spike_not_evaluated']:
             feedback.pushInfo('Spike QC not evaluated (insufficient neighbours): {}'.format(
@@ -528,5 +593,193 @@ class centerlineshifting(QgsProcessingAlgorithm):
         feedback.pushInfo('3. Intersection and shift calculation: {:.3f} s'.format(intersection_seconds))
         feedback.pushInfo('4. QC and output preparation: {:.3f} s'.format(qc_seconds))
         feedback.pushInfo('Total centerline shifting: {:.3f} s'.format(total_seconds))
-        feedback.pushInfo('Centerline shifting completed successfully.')
-        return {self.OUTPUT: output_id}
+        feedback.pushInfo('Raw centerline shifting completed successfully.')
+        processed_id = self._reconstruct(records, new_geom, old_geom, reversed_old,
+                                         interval, search_half, working_crs, fields,
+                                         parameters, context, feedback)
+        return {self.OUTPUT: output_id, self.PROCESSED: processed_id}
+
+
+    def _reconstruct(self, records, new, old, reverse, interval, search_half,
+                     crs, raw_fields, parameters, context, feedback):
+        """Fixed-window correction, fresh QC, then ONE proportional pass."""
+        started = time.perf_counter()
+        tol = 0.02
+        lo = self.parameterAsDouble(parameters, self.PROGRESSION_MIN, context)
+        hi = self.parameterAsDouble(parameters, self.PROGRESSION_MAX, context)
+        spike = self.parameterAsDouble(parameters, self.SPIKE_MULTIPLIER, context)
+        L = old.length()
+        # Preserve original records and indices (missing intersections are barriers).
+        ids = [i for i,r in enumerate(records) if r['qc'] != 'NO_INTERSECTION']
+        raw = {i: dict(records[i], angle_dev=0., normal=records[i]['signed']) for i in ids}
+        active = {i: dict(v) for i,v in raw.items()}
+        method = {i: 'ORIGINAL' for i in ids}
+        win, prop, wr, pr, meta = {}, {}, {}, {}, {}
+
+        def cancel():
+            if feedback.isCanceled():
+                raise QgsProcessingException('QC reconstruction cancelled.')
+
+        def point(g,s):
+            z = g.interpolate(s)
+            if z.isEmpty():
+                raise QgsProcessingException('Centerline interpolation failed.')
+            return QgsPointXY(z.asPoint())
+
+        def pg(p): return QgsGeometry.fromPointXY(p)
+
+        def adjacent(a,b):
+            return (a in raw and b in raw and b == a+1 and
+                    0 < records[b]['chainage']-records[a]['chainage'] <= interval+tol)
+
+        def make(i,p,q,pos):
+            distance = p.distance(q)
+            delta = math.atan2(q.x()-p.x(),q.y()-p.y())-math.radians(records[i]['angle'])
+            side = math.sin(delta)
+            zero = distance <= 1e-8
+            return dict(geometry=QgsGeometry.fromPolylineXY([p,q]),
+                        shift=0. if zero else distance, old_pos=pos,
+                        direction='No Shift' if zero else 'Left' if side>0 else 'Right',
+                        signed=0. if zero else -distance if side>0 else distance,
+                        angle_dev=0. if zero else math.degrees(math.asin(min(1.,abs(math.cos(delta))))),
+                        normal=0. if zero else -distance*side)
+
+        def geometric(i,v):
+            hard=[]
+            pos=v['old_pos']
+            if pos is None or not math.isfinite(pos) or not 0<=pos<=L:
+                return ['INVALID_OLD_CHAINAGE']
+            p=point(new,records[i]['chainage']); q=point(old,L-pos if reverse else pos)
+            if new.distance(pg(p))>tol or old.distance(pg(q))>tol:
+                hard.append('ENDPOINT_MISMATCH')
+            if extra_hit(v['geometry'],new,p) or extra_hit(v['geometry'],old,q):
+                hard.append('EXTRA_CENTERLINE_INTERSECTION')
+            if v['shift']>search_half+tol: hard.append('BEYOND_SEARCH_LIMIT')
+            return hard
+
+        def assess(values,label):
+            partners=crossing_partners({i:v['geometry'] for i,v in values.items()},feedback)
+            report_crossings(label,partners,feedback)
+            status, flags, steps, hardmap = {}, {}, {}, {}
+            for i,v in values.items():
+                cancel()
+                warn=[]; hard=geometric(i,v); step=None
+                if records[i]['sharp_bend']: warn.append('SHARP_BEND')
+                for a,b in ((i-1,i),(i,i+1)):
+                    if not adjacent(a,b): continue
+                    x,y=values[a]['old_pos'],values[b]['old_pos']
+                    if x is None or y is None: continue
+                    ds=y-x; ref=records[b]['chainage']-records[a]['chainage']
+                    if b==i: step=ds
+                    if ds<=0: hard.append('NONMONOTONIC')
+                    elif not lo*ref<=ds<=hi*ref: warn.append('IRREGULAR_PROGRESSION')
+                neigh=[values[j]['shift'] for j in range(max(0,i-5),min(len(records),i+6))
+                       if j!=i and j in values]
+                if len(neigh)>=3:
+                    med=statistics.median(neigh)
+                    if v['shift']>spike*med and v['shift']-med>0.01: warn.append('SHIFT_SPIKE')
+                if partners[i]: hard.append('TRANSECT_CROSSING')
+                if v.get('angle_dev',0.)>45.: warn.append('OBLIQUE')
+                hard=list(dict.fromkeys(hard)); warn=list(dict.fromkeys(warn))
+                status[i]='REVIEW' if hard else 'WARNING' if warn else 'PASS'
+                flags[i]=';'.join(hard+warn); steps[i]=step; hardmap[i]=hard
+            feedback.pushInfo(label+' statuses: '+str(dict(Counter(status.values()))))
+            return status,flags,steps,partners,hardmap
+
+        # Correction 1: one window only, +/- half the chainage interval.
+        # Evaluate candidates together; retain the raw line if the candidate
+        # introduces a hard conflict. No positive-progression or angle veto.
+        for i in ids:
+            cancel()
+            r=records[i]
+            if r['qc']!='REVIEW': continue
+            s=r['chainage']; p=point(new,s)
+            a=point(new,max(0.,s-interval/2.)); b=point(new,min(new.length(),s+interval/2.))
+            dx,dy=b.x()-a.x(),b.y()-a.y(); norm=math.hypot(dx,dy)
+            if norm<=1e-8: wr[i]='DEGENERATE_WINDOW'; continue
+            ux,uy=-dy/norm,dx/norm
+            line=QgsGeometry.fromPolylineXY([QgsPointXY(p.x()-search_half*ux,p.y()-search_half*uy),
+                                            QgsPointXY(p.x()+search_half*ux,p.y()+search_half*uy)])
+            hits=self._point_hits(line.intersection(old))
+            if not hits: wr[i]='NO_WINDOW_INTERSECTION'; continue
+            q=min(hits,key=lambda q:p.distance(q)); pos=old.lineLocatePoint(pg(q))
+            if pos<0: wr[i]='OLD_CHAINAGE_FAILED'; continue
+            c=make(i,p,q,L-pos if reverse else pos); win[i]=c
+            hard=geometric(i,c)
+            if hard: wr[i]=';'.join(hard); continue
+            active[i]=c; method[i]='WINDOW'; wr[i]='SELECTED'
+
+        # Revert conflicting window candidates, not the entire block.
+        # This is a finite rollback check, not repeated reconstruction.
+        while True:
+            status,flags,steps,partners,hard=assess(active,'Window candidate QC')
+            rejected=[i for i in ids if method[i]=='WINDOW' and hard[i]]
+            if not rejected: break
+            for i in rejected:
+                wr[i]='REVERTED:'+ ';'.join(hard[i]); active[i]=raw[i]; method[i]='ORIGINAL'
+        # Fresh QC on ALL active lines, not the original REVIEW labels.
+        ws,wf,wstep,wcross,whard=assess(active,'After window correction')
+        after_window={i:dict(v) for i,v in active.items()}
+        pending={i for i in ids if ws[i]=='REVIEW'}
+
+        # Correction 2: one proportional pass between immediate reliable anchors.
+        blocks=[]
+        for i in sorted(pending):
+            if blocks and adjacent(blocks[-1][-1],i): blocks[-1].append(i)
+            else: blocks.append([i])
+        def reliable(i):
+            return i in after_window and ws[i] in ('PASS','WARNING') and not wcross[i] and after_window[i]['old_pos'] is not None
+        for block,group in enumerate(blocks,1):
+            cancel()
+            a,b=group[0],group[-1]; u,d=a-1,b+1
+            for i in group: meta[i]=(block,None,None,None)
+            if not (reliable(u) and reliable(d) and adjacent(u,a) and adjacent(b,d)):
+                for i in group: pr[i]='NO_RELIABLE_BOUNDING_ANCHORS'
+                continue
+            us,ds=records[u]['chainage'],records[d]['chainage']
+            up,dp=after_window[u]['old_pos'],after_window[d]['old_pos']
+            for i in group: meta[i]=(block,us,ds,None)
+            if ds<=us or not 0<=up<dp<=L:
+                for i in group: pr[i]='NONMONOTONIC_ANCHORS'
+                continue
+            # Generate the entire block from frozen anchors; do not revert
+            # candidates merely because another candidate has a warning.
+            for i in group:
+                cancel()
+                f=(records[i]['chainage']-us)/(ds-us)
+                pos=up+f*(dp-up)
+                p=point(new,records[i]['chainage']); q=point(old,L-pos if reverse else pos)
+                c=make(i,p,q,pos); prop[i]=c
+                active[i]=c; method[i]='PROPORTIONAL'
+                meta[i]=(block,us,ds,f); pr[i]='GENERATED'
+
+        fs,ff,fstep,fcross,fhard=assess(active,'Final proportional QC')
+        # Export candidates even if unresolved, explicitly flagged REVIEW.
+        fields = QgsFields(raw_fields)
+        sink,dest=self.parameterAsSink(parameters,self.PROCESSED,context,fields,QgsWkbTypes.LineString,crs)
+        if sink is None: raise QgsProcessingException('Cannot create QC processed output.')
+        def rnd(v): return round(v,3) if v is not None else None
+        for i in ids:
+            cancel()
+            r = records[i]
+            v = active[i]
+            feature = QgsFeature(fields)
+            feature.setGeometry(v['geometry'])
+            attrs = [rnd(r['chainage']), fs[i], ff[i], method[i],
+                     rnd(v['shift']), v['direction'], rnd(v['signed'])]
+            if len(attrs) != fields.count():
+                raise QgsProcessingException('Processed attribute schema mismatch.')
+            feature.setAttributes(attrs)
+            if not sink.addFeature(feature,QgsFeatureSink.FastInsert):
+                raise QgsProcessingException('Cannot write processed measurement.')
+        del sink
+        if context.willLoadLayerOnCompletion(dest):
+            context.layerToLoadOnCompletionDetails(dest).name='Centerline_Shifting_QC_Processed'
+        feedback.pushInfo('--- Simplified QC reconstruction ---')
+        feedback.pushInfo('Excluded no-intersection records: {}'.format(len(records)-len(ids)))
+        feedback.pushInfo('After window: {}'.format(dict(Counter(ws.values()))))
+        feedback.pushInfo('Proportional blocks: {}; candidates: {}'.format(len(blocks),len(prop)))
+        feedback.pushInfo('Final methods: {}'.format(dict(Counter(method.values()))))
+        feedback.pushInfo('Final QC: {}'.format(dict(Counter(fs.values()))))
+        feedback.pushInfo('QC reconstruction and output: {:.3f} s'.format(time.perf_counter()-started))
+        return dest

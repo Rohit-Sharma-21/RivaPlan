@@ -1,4 +1,4 @@
-"""RivaPlan v2.1 synthetic regression tests for remaining migration QC flags.
+"""RivaPlan v2.2.0 synthetic regression tests for remaining migration QC flags.
 
 Run from the QGIS Python Console while the seven-tool RivaPlan provider is enabled.
 This script uses temporary synthetic datasets and does not modify project layers.
@@ -27,7 +27,7 @@ def line(name, coords):
 
 def run(alg_id, label, params):
     path = os.path.join(OUT_DIR, label + '.gpkg')
-    result = processing.run(alg_id, dict(params, OUTPUT=path))
+    result = processing.run(alg_id, dict(params, OUTPUT=path, PROCESSED=os.path.join(OUT_DIR, label + '_processed.gpkg')))
     layer = QgsVectorLayer(result['OUTPUT'], label, 'ogr')
     assert layer.isValid() and layer.featureCount() >= 5, '{}: invalid/short output'.format(label)
     assert 'QC_Flags' in layer.fields().names(), '{}: no QC_Flags'.format(label)

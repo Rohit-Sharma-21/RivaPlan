@@ -217,9 +217,17 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Python and testing files
-__pycache__/
-*.pyc
-.pytest_cache/
-.coverage
-htmlcov/
+# QGIS / GeoPackage temporary files (retain actual research datasets)
+*.gpkg-wal
+*.gpkg-shm
+*.gpkg-journal
+*.qgz~
+*.qgs~
+*.qgd~
+*.qgs.bak
+*.qgz.bak
+
+# Operating system metadata
+Thumbs.db
+Desktop.ini
+.DS_Store

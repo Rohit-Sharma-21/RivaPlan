@@ -28,7 +28,7 @@ jobs:
           /usr/bin/python3 -c "from qgis.core import Qgis; print('QGIS:', Qgis.QGIS_VERSION)"
           /usr/bin/python3 --version
 
-      - name: Run all 16 RivaPlan regression checks
+      - name: Run all 22 RivaPlan regression checks
         env:
           QT_QPA_PLATFORM: offscreen
         run: |

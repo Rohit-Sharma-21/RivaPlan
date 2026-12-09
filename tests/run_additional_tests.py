@@ -1,6 +1,6 @@
-"""Additional RivaPlan v2.1 regression checks. Run in QGIS Python Console.
+"""Additional RivaPlan v2.2.0 regression checks. Run in QGIS Python Console.
 Uses installed RivaPlan processing provider, QGIS memory lines and temporary GPKGs.
-Does not modify source data or the plugin. These tests have not been QGIS-runtime-verified.
+Does not modify source data or the plugin. Run this updated suite to verify v2.2.0.
 """
 import math
 import os
@@ -108,4 +108,4 @@ check('Curvature: zero for straight centerline, both methods', test_curvature_st
 check('Input validation: reject geographic CRS for width', test_reject_geographic_width)
 print('RESULT: %s/%s tests passed' % (sum(results), len(results)))
 print('Outputs retained at:', folder)
-print('Additional checks are preliminary; no measured coverage claim is implied.')
+print('These checks are limited in scope; no measured coverage claim is implied.')

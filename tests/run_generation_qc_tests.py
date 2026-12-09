@@ -1,4 +1,4 @@
-"""RivaPlan v2.1: centerline generation and migration-QC regression checks.
+"""RivaPlan v2.2.0: centerline generation and migration-QC regression checks.
 
 Run from the QGIS Python Console after enabling the installed RivaPlan plugin.
 Uses synthetic line geometries; does not change existing project layers.
@@ -30,6 +30,8 @@ def output_layer(algorithm, params, label, sink='OUTPUT'):
     path = os.path.join(BASE, label + '.gpkg')
     inputs = dict(params)
     inputs[sink] = path
+    if algorithm in ('rivaplan:centerline_shifting_distance', 'rivaplan:shifting_distance'):
+        inputs['PROCESSED'] = os.path.join(BASE, label + '_processed.gpkg')
     processing.run(algorithm, inputs)
     layer = QgsVectorLayer(path, label, 'ogr')
     assert layer.isValid() and layer.featureCount() > 0, '{} produced an empty/invalid output'.format(algorithm)
@@ -90,7 +92,8 @@ def test_invalid_qc_parameter_rejected():
         processing.run('rivaplan:centerline_shifting_distance',
                        {'NEWCL': new, 'OLDCL': old, 'INTERVAL': 50,
                         'PROGRESSION_MIN': 1.5, 'PROGRESSION_MAX': 0.5,
-                        'OUTPUT': os.path.join(BASE, 'invalid_qc.gpkg')})
+                        'OUTPUT': os.path.join(BASE, 'invalid_qc.gpkg'),
+                        'PROCESSED': os.path.join(BASE, 'invalid_qc_processed.gpkg')})
     except Exception as exc:
         msg = str(exc).lower()
         assert any(s in msg for s in ('progression', 'lower', 'upper')), str(exc)
