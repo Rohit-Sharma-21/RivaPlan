@@ -1,8 +1,8 @@
 RivaPlan v2.2.0
 
 Release type: Centerline connectivity and migration quality-control update
-Status: Experimental; release candidate prepared for distribution
-Release date: Pending publication
+Status: Experimental
+Release date: 10 December 2026
 
 Software name: RivaPlan
 QGIS plugin package identifier: Planform_Morphology

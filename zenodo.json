@@ -1,0 +1,38 @@
+{
+  "title": "RivaPlan: A QGIS Processing plugin for river planform morphology analysis",
+  "upload_type": "software",
+  "description": "<p>RivaPlan is an open-source QGIS Processing plugin providing seven tools for river corridor centerline generation, line-direction reversal, river width, bankline and centerline shifting, sinuosity, and local curvature analysis. Version 2.2.0 introduces connectivity-aware terminal selection and two-stage migration reconstruction with separate raw and quality-controlled outputs.</p><p>The software remains experimental. Version 2.2.0 passed 23 defined regression checks on Windows (QGIS 3.40.13) and 22 portable regression checks on Ubuntu 24.04 (QGIS 3.34.4).</p>",
+  "creators": [
+    {
+      "name": "Sharma, Rohit",
+      "affiliation": "Indian Institute of Technology Roorkee"
+    }
+  ],
+  "contributors": [
+    {
+      "name": "Ahmad, Zulfequar",
+      "affiliation": "Indian Institute of Technology Roorkee",
+      "type": "Supervisor"
+    },
+    {
+      "name": "Garg, Rahul Dev",
+      "affiliation": "Indian Institute of Technology Roorkee",
+      "type": "Supervisor"
+    }
+  ],
+  "version": "2.2.0",
+  "license": "GPL-3.0-only",
+  "access_right": "open",
+  "keywords": [
+    "QGIS",
+    "PyQGIS",
+    "river planform morphology",
+    "river centerline",
+    "river width",
+    "bankline migration",
+    "centerline migration",
+    "sinuosity",
+    "curvature",
+    "fluvial geomorphology"
+  ]
+}

@@ -5,7 +5,9 @@ type: software
 authors:
   - family-names: Sharma
     given-names: Rohit
+    affiliation: "Indian Institute of Technology Roorkee"
 version: "2.2.0"
+date-released: 2026-12-10
 repository-code: "https://github.com/Rohit-Sharma-21/RivaPlan"
 url: "https://plugins.qgis.org/plugins/Planform_Morphology/"
 abstract: "RivaPlan is an open-source QGIS Processing plugin providing seven tools for river corridor centerline generation, line-direction reversal, river width, bankline and centerline shifting, sinuosity, and local curvature analysis. Version 2.2.0 introduces connectivity-aware terminal selection and two-stage migration reconstruction with separate raw and quality-controlled outputs."

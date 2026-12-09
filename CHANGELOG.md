@@ -2,7 +2,7 @@
 
 Notable RivaPlan changes are recorded by version. Version numbers follow the `MAJOR.MINOR.PATCH` convention. RivaPlan remains an experimental QGIS Processing plugin.
 
-## [2.2.0] - Pending publication
+## [2.2.0] - 2026-12-10
 
 ### Centerline connectivity
 
